@@ -69,7 +69,8 @@ export default function EventPage() {
       const headers: Record<string, string> = {}
       if (pass) headers['x-event-password'] = pass
       const res = await fetch(url, { headers })
-      if (res.status === 401) {
+      const resData = await res.json().catch(() => ({}))
+      if (res.status === 401 && resData.error === 'password required') {
         setAccessStatus('needsPassword')
         setEventAccess({})
         if (pass) {
@@ -81,13 +82,24 @@ export default function EventPage() {
         }
         return
       }
-      const resData = await res.json()
-      if (resData.error) {
+      if (!res.ok || resData.error) {
+        // 存在しないイベント等で 'checking' のまま固まらないよう error 状態へ
         toast({
           title: isEnglish ? "Load error" : "読み込みエラー",
-          description: resData.error,
+          description:
+            resData.error === 'token required'
+              ? isEnglish
+                ? "This event requires an access token."
+                : "このイベントはアクセストークンが必要です。"
+              : resData.error === 'not found'
+                ? isEnglish
+                  ? "Event not found."
+                  : "イベントが見つかりません。"
+                : (resData.error ??
+                  (isEnglish ? "Failed to load the event." : "イベント情報の取得に失敗しました。")),
           variant: "destructive",
         })
+        setAccessStatus('error')
         return
       }
       setData({
@@ -97,7 +109,9 @@ export default function EventPage() {
         xAxis: Array.isArray(resData.xAxis) ? resData.xAxis : [],
         yAxis: Array.isArray(resData.yAxis) ? resData.yAxis : [],
         dateTimeOptions: Array.isArray(resData.dateTimeOptions) ? resData.dateTimeOptions : [],
-        scheduleTypes: Array.isArray(resData.scheduleTypes) ? resData.scheduleTypes : [],
+        scheduleTypes: Array.isArray(resData.scheduleTypes)
+          ? resData.scheduleTypes.map((t: ScheduleType) => ({ ...t }))
+          : [],
         existingResponses: Array.isArray(resData.participants)
           ? resData.participants.map((p: any) => ({
               id: p.id,
@@ -124,7 +138,9 @@ export default function EventPage() {
         Array.isArray(resData.dateTimeOptions) ? [...resData.dateTimeOptions] : []
       )
       setEditScheduleTypes(
-        Array.isArray(resData.scheduleTypes) ? [...resData.scheduleTypes] : []
+        Array.isArray(resData.scheduleTypes)
+          ? resData.scheduleTypes.map((t: ScheduleType) => ({ ...t }))
+          : []
       )
       setEditGradeOptions(
         Array.isArray(resData.gradeOptions)
@@ -351,23 +367,23 @@ export default function EventPage() {
 
   // 予定タイプのラベルを更新
   const updateScheduleTypeLabel = (index: number, label: string) => {
-    const newTypes = [...editScheduleTypes]
-    newTypes[index].label = label
-    setEditScheduleTypes(newTypes)
+    setEditScheduleTypes((prev) =>
+      prev.map((t, i) => (i === index ? { ...t, label } : t)),
+    )
   }
 
   // 予定タイプの色を更新
   const updateScheduleTypeColor = (index: number, colorClass: string) => {
-    const newTypes = [...editScheduleTypes]
-    newTypes[index].color = colorClass
-    setEditScheduleTypes(newTypes)
+    setEditScheduleTypes((prev) =>
+      prev.map((t, i) => (i === index ? { ...t, color: colorClass } : t)),
+    )
   }
 
   // 予定タイプの「参加可能」状態を更新
   const updateScheduleTypeAvailability = (index: number, isAvailable: boolean) => {
-    const newTypes = [...editScheduleTypes]
-    newTypes[index].isAvailable = isAvailable
-    setEditScheduleTypes(newTypes)
+    setEditScheduleTypes((prev) =>
+      prev.map((t, i) => (i === index ? { ...t, isAvailable } : t)),
+    )
   }
 
   // 所属/役職の項目を追加
@@ -395,16 +411,16 @@ export default function EventPage() {
 
   // 所属/役職の名称を更新
   const updateGradeOptionName = (index: number, value: string) => {
-    const newOpts = [...editGradeOptions]
-    newOpts[index].name = value
-    setEditGradeOptions(newOpts)
+    setEditGradeOptions((prev) =>
+      prev.map((o, i) => (i === index ? { ...o, name: value } : o)),
+    )
   }
 
   // 所属/役職の優先度を更新
   const updateGradeOptionPriority = (index: number, value: number) => {
-    const newOpts = [...editGradeOptions]
-    newOpts[index].priority = value
-    setEditGradeOptions(newOpts)
+    setEditGradeOptions((prev) =>
+      prev.map((o, i) => (i === index ? { ...o, priority: value } : o)),
+    )
   }
 
   // 編集をキャンセル
@@ -414,7 +430,7 @@ export default function EventPage() {
     setEditXAxis([...data.xAxis])
     setEditYAxis([...data.yAxis])
     setEditDateTimeOptions([...data.dateTimeOptions])
-    setEditScheduleTypes([...data.scheduleTypes])
+    setEditScheduleTypes(data.scheduleTypes.map((t) => ({ ...t })))
     setEditGradeOptions(
       data.gradeOptions.map((g) => ({
         name: g,
@@ -546,7 +562,7 @@ export default function EventPage() {
         xAxis: cleanedXAxis,
         yAxis: cleanedYAxis,
         dateTimeOptions: cleanedDateTimes,
-        scheduleTypes: cleanedScheduleTypes,
+        scheduleTypes: cleanedScheduleTypes.map((t) => ({ ...t })),
         gradeOptions: gradeOptions.sort(
           (a, b) => (gradeOrder[a] ?? 999) - (gradeOrder[b] ?? 999)
         ),
