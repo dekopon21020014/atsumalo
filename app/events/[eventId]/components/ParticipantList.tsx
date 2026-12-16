@@ -26,6 +26,7 @@ import type { Participant } from './types'
 import type { ScheduleType } from './constants'
 import {
   buildEventAuthHeaders,
+  normalizeSchedule,
   getParticipantToken,
   removeParticipantToken,
   type EventAccess,
@@ -76,12 +77,10 @@ export default function ParticipantList({
   const authHeaders = useMemo(() => buildEventAuthHeaders(eventAccess), [eventAccess])
   const requireParticipantToken = Boolean(eventAccess?.token)
 
+  // 保存済み participant token を返す。トークン必須イベントで無い場合だけ操作を止める。
   const ensureParticipantToken = (participantId: string) => {
-    if (!requireParticipantToken) {
-      return ''
-    }
     const token = getParticipantToken(eventIdStr, participantId)
-    if (!token) {
+    if (requireParticipantToken && !token) {
       toast({
         title: isEnglish ? 'Forbidden' : '操作できません',
         description: isEnglish
@@ -89,6 +88,7 @@ export default function ParticipantList({
           : 'この回答を編集・削除できるのは作成した端末のみです。',
         variant: 'destructive',
       })
+      return null
     }
     return token
   }
@@ -134,14 +134,20 @@ export default function ParticipantList({
 
   const handleEdit = (idx: number) => {
     const part = displayed[idx]
-    if (requireParticipantToken) {
-      const token = ensureParticipantToken(part.id)
-      if (!token) return
-    }
+    if (ensureParticipantToken(part.id) === null) return
     setCurrentName(part.name)
     setCurrentGrade(part.grade)
     setCurrentComment(part.comment ?? '')
-    setCurrentSchedule(part.schedule)
+    // 軸・選択肢が変更されていても古いキーが残らないよう現在の軸で再構成する
+    setCurrentSchedule(
+      normalizeSchedule(
+        part.schedule,
+        xAxis,
+        yAxis,
+        scheduleTypes.map((t) => t.id),
+        scheduleTypes.find((t) => t.isAvailable)?.id || '',
+      ),
+    )
     setEditingId(part.id)
     setActiveTab('input')
   }
@@ -161,11 +167,10 @@ export default function ParticipantList({
       const headers: Record<string, string> = {
         ...authHeaders,
       }
-      if (requireParticipantToken) {
-        const token = ensureParticipantToken(part.id)
-        if (!token) return
-        headers['x-participant-token'] = token
-      }
+      // 保存済み participant token があれば、イベントトークンの有無にかかわらず送る
+      const token = ensureParticipantToken(part.id)
+      if (token === null) return
+      if (token) headers['x-participant-token'] = token
       const res = await fetch(
         `/api/events/${eventIdStr}/participants/${part.id}`,
         { method: 'DELETE', headers }
@@ -256,6 +261,14 @@ export default function ParticipantList({
         </div>
       </div>
 
+      {filterGrade !== 'All' && (
+        <div className="mb-2 text-xs text-muted-foreground">
+          {isEnglish
+            ? `Filtered by ${filterGrade}: available counts cover the ${displayed.length} shown of ${participants.length} participants.`
+            : `「${filterGrade}」で絞り込み中：参加可能数は表示中の${displayed.length}名（全${participants.length}名中）で集計しています。`}
+        </div>
+      )}
+
       {/* ── グリッドビュー ── */}
       {viewMode === 'grid' ? (
         <div className="overflow-x-auto">
@@ -267,7 +280,13 @@ export default function ParticipantList({
                     {isEnglish ? 'Time Slot' : '日時'}
                   </th>
                   <th className="border px-1 py-0.5 text-center font-medium top-0 bg-gray-50 w-[3.5rem] min-w-[3.5rem] max-w-[3.5rem]">
-                    {isEnglish ? 'Available' : '参加可能数'}
+                    {filterGrade !== 'All'
+                      ? isEnglish
+                        ? 'Available (filtered)'
+                        : '参加可能数（絞込中）'
+                      : isEnglish
+                        ? 'Available'
+                        : '参加可能数'}
                   </th>
                   {displayed.map((part, idx) => (
                     <th

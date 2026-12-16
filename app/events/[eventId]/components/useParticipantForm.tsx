@@ -5,6 +5,7 @@ import { toast } from "@/components/ui/use-toast"
 import { usePathname } from "next/navigation"
 import {
   buildEventAuthHeaders,
+  pruneSelections,
   type EventAccess,
   getParticipantToken,
   storeParticipantToken,
@@ -61,21 +62,22 @@ export function useParticipantForm(
     ...(extra ?? {}),
   })
 
+  // 保存済み participant token を返す。トークン必須イベントで無い場合だけ操作を止める（null）。
   const ensureParticipantToken = (participantId: string) => {
-    if (!requireParticipantToken) {
-      return ''
-    }
     const token = getParticipantToken(eventId, participantId)
-    if (!token) {
+    if (requireParticipantToken && !token) {
       toast({
         title: "操作できません / Forbidden",
         description:
           "この回答を編集・削除できるのは作成した端末のみです。\nOnly the device that created this response can modify it.",
         variant: "destructive",
       })
+      return null
     }
     return token
   }
+
+  const validTypeIds = scheduleTypes.map((t) => t.id)
 
   useEffect(() => {
     const s = localStorage.getItem(`event_${eventId}_selections`)
@@ -140,7 +142,9 @@ export function useParticipantForm(
       toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please select affiliation/role" : "所属/役職を選択してください", variant: "destructive" })
       return
     }
-    if (Object.keys(selections).length === 0) {
+    // 現在の日時オプション・選択肢に無い選択（古い下書き等）は送信から落とす
+    const prunedSelections = pruneSelections(selections, dateTimeOptions, validTypeIds)
+    if (Object.keys(prunedSelections).length === 0) {
       toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please select at least one schedule" : "少なくとも1つの日時に回答してください", variant: "destructive" })
       return
     }
@@ -152,7 +156,7 @@ export function useParticipantForm(
         name,
         grade,
         gradePriority: gradeOrderMap[grade],
-        schedule: Object.entries(selections).map(([dateTime, typeId]) => ({ dateTime, typeId })),
+        schedule: Object.entries(prunedSelections).map(([dateTime, typeId]) => ({ dateTime, typeId })),
         comment: trimmedComment === "" ? "" : trimmedComment,
       }
       const response = await fetch(`/api/events/${eventId}/participants`, {
@@ -185,7 +189,8 @@ export function useParticipantForm(
     if (!editingResponse) return
     if (!editName.trim()) { toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please enter your name" : "名前を入力してください", variant: "destructive" }); return }
     if (!editGrade.trim()) { toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please select affiliation/role" : "所属/役職を選択してください", variant: "destructive" }); return }
-    if (Object.keys(editSelections).length === 0) { toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please select at least one schedule" : "少なくとも1つの日時に回答してください", variant: "destructive" }); return }
+    const prunedEditSelections = pruneSelections(editSelections, dateTimeOptions, validTypeIds)
+    if (Object.keys(prunedEditSelections).length === 0) { toast({ title: isEnglish ? "Error" : "エラー", description: isEnglish ? "Please select at least one schedule" : "少なくとも1つの日時に回答してください", variant: "destructive" }); return }
     setIsEditing(true)
     try {
       const trimmedComment = editComment.trim()
@@ -193,18 +198,18 @@ export function useParticipantForm(
         name: editName,
         grade: editGrade,
         gradePriority: gradeOrderMap[editGrade],
-        schedule: Object.entries(editSelections).map(([dateTime, typeId]) => ({ dateTime, typeId })),
+        schedule: Object.entries(prunedEditSelections).map(([dateTime, typeId]) => ({ dateTime, typeId })),
         comment: trimmedComment === "" ? "" : trimmedComment,
       }
-      let headers = withAuthHeaders()
-      if (requireParticipantToken) {
-        const token = ensureParticipantToken(editingResponse.id)
-        if (!token) {
-          setIsEditing(false)
-          return
-        }
-        headers = withAuthHeaders({ "x-participant-token": token })
+      // 保存済み participant token があれば、イベントトークンの有無にかかわらず送る
+      const token = ensureParticipantToken(editingResponse.id)
+      if (token === null) {
+        setIsEditing(false)
+        return
       }
+      const headers = token
+        ? withAuthHeaders({ "x-participant-token": token })
+        : withAuthHeaders()
       const response = await fetch(`/api/events/${eventId}/participants/${editingResponse.id}`, {
         method: "PUT",
         headers,
@@ -236,15 +241,14 @@ export function useParticipantForm(
     if (!editingResponse) return
     setIsDeleting(true)
     try {
-      let headers = withAuthHeaders()
-      if (requireParticipantToken) {
-        const token = ensureParticipantToken(editingResponse.id)
-        if (!token) {
-          setIsDeleting(false)
-          return
-        }
-        headers = withAuthHeaders({ "x-participant-token": token })
+      const token = ensureParticipantToken(editingResponse.id)
+      if (token === null) {
+        setIsDeleting(false)
+        return
       }
+      const headers = token
+        ? withAuthHeaders({ "x-participant-token": token })
+        : withAuthHeaders()
       const response = await fetch(`/api/events/${eventId}/participants/${editingResponse.id}`, {
         method: "DELETE",
         headers,
@@ -268,10 +272,7 @@ export function useParticipantForm(
   }
 
   const openEditDialog = (response: Response) => {
-    if (requireParticipantToken) {
-      const token = ensureParticipantToken(response.id)
-      if (!token) return
-    }
+    if (ensureParticipantToken(response.id) === null) return
     setEditingResponse(response)
     setEditName(response.name)
     setEditGrade(response.grade || "")
@@ -279,17 +280,14 @@ export function useParticipantForm(
     response.schedule.forEach(item => {
       sel[item.dateTime] = item.typeId
     })
-    setEditSelections(sel)
+    setEditSelections(pruneSelections(sel, dateTimeOptions, validTypeIds))
     setEditComment(response.comment ?? "")
     setIsEditDialogOpen(true)
   }
 
   const openDeleteConfirmation = () => {
     if (!editingResponse) return
-    if (requireParticipantToken) {
-      const token = ensureParticipantToken(editingResponse.id)
-      if (!token) return
-    }
+    if (ensureParticipantToken(editingResponse.id) === null) return
     setIsDeleteDialogOpen(true)
   }
 
@@ -313,13 +311,13 @@ export function useParticipantForm(
       )
     }
 
-    // 特定の回答タイプでフィルタリング
-    if (filterTypeId) {
+    // 特定の回答タイプでフィルタリング（"all" は絞り込みなし）
+    if (filterTypeId && filterTypeId !== "all") {
       filtered = filtered.filter((response) => response.schedule.some((s) => s.typeId === filterTypeId))
     }
 
-    // 特定の日時でフィルタリング
-    if (filterDateTime) {
+    // 特定の日時でフィルタリング（"all" は絞り込みなし）
+    if (filterDateTime && filterDateTime !== "all") {
       filtered = filtered.filter((response) => response.schedule.some((s) => s.dateTime === filterDateTime))
     }
 
@@ -393,7 +391,7 @@ export function useParticipantForm(
     existingResponses.filter(r=>r.schedule.some(s=>s.dateTime===dateTime && scheduleTypes.find(t=>t.id===s.typeId)?.isAvailable)).length
 
   const getBestDateTime = () => {
-    if (!dateTimeOptions.length) return null
+    if (!dateTimeOptions.length || !existingResponses.length) return null
     let best = dateTimeOptions[0]
     let max = getAvailableCount(best)
     dateTimeOptions.forEach((dt) => {
@@ -403,6 +401,7 @@ export function useParticipantForm(
         best = dt
       }
     })
+    if (max === 0) return null
     return { dateTime: best, count: max }
   }
 

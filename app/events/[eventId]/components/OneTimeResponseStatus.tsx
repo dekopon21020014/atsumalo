@@ -78,6 +78,13 @@ export default function OneTimeResponsesTab({
     .filter((t) => t.isAvailable)
     .map((t) => t.id)
 
+  const isFiltered = Boolean(
+    form.searchQuery ||
+      form.filterTypeId ||
+      form.filterDateTime ||
+      form.filterGrades.length > 0,
+  )
+
   const availableCountsByDate = dateTimeOptions.reduce((acc, dateTime) => {
     const count = sorted.reduce((total, response) => {
       const selection = response.schedule.find((s) => s.dateTime === dateTime)
@@ -156,8 +163,10 @@ export default function OneTimeResponsesTab({
                     {/* 回答タイプ */}
                     <div className="space-y-2">
                       <Select
-                        value={form.filterTypeId || ""}
-                        onValueChange={(v) => form.setFilterTypeId(v || null)}
+                        value={form.filterTypeId || "all"}
+                        onValueChange={(v) =>
+                          form.setFilterTypeId(v === "all" ? null : v || null)
+                        }
                       >
                         <SelectTrigger className="h-8 text-xs">
                           <SelectValue placeholder="回答タイプで絞り込み" />
@@ -175,8 +184,10 @@ export default function OneTimeResponsesTab({
                     {/* 日時 */}
                     <div className="space-y-2">
                       <Select
-                        value={form.filterDateTime || ""}
-                        onValueChange={(v) => form.setFilterDateTime(v || null)}
+                        value={form.filterDateTime || "all"}
+                        onValueChange={(v) =>
+                          form.setFilterDateTime(v === "all" ? null : v || null)
+                        }
                       >
                         <SelectTrigger className="h-8 text-xs">
                           <SelectValue placeholder="日時で絞り込み" />
@@ -238,6 +249,13 @@ export default function OneTimeResponsesTab({
             </div>
           )}
 
+          {isFiltered && (
+            <div className="mb-2 text-xs text-muted-foreground">
+              絞り込み中：参加可能数は表示中の{sorted.length}名（全
+              {form.existingResponses.length}名中）で集計しています。
+            </div>
+          )}
+
           {/* テーブル, sortedに回答されたデータがある */}
           {sorted.length > 0 ? (
             <div className="border rounded-md overflow-auto max-h-96">
@@ -252,7 +270,7 @@ export default function OneTimeResponsesTab({
                         日時
                       </th>
                       <th className="border px-1 py-0.5 text-center font-medium top-0 bg-gray-50 w-[3.5rem] min-w-[3.5rem] max-w-[3.5rem]">
-                        参加可能数
+                        {isFiltered ? "参加可能数（絞込中）" : "参加可能数"}
                       </th>
                       {sorted.map((r) => (
                         <th

@@ -158,6 +158,29 @@ export async function PUT(
 
   if (typeof password === "string") {
     const trimmedPassword = password.trim()
+    if (trimmedPassword) {
+      // 認証情報が何も無いイベントはリンクを知る誰でも編集できるため、
+      // 後からパスワードを設定できると第三者が正規利用者を締め出せてしまう。
+      // 既にパスワード／トークンがあるイベントでの変更は従来通り許可する。
+      const current = authResult.eventSnap.data() || {}
+      const hasPassword =
+        typeof current.password === "string" && current.password.trim() !== ""
+      const hasToken =
+        (Array.isArray(current.tokens) &&
+          current.tokens.some(
+            (t: unknown) => typeof t === "string" && t.trim() !== "",
+          )) ||
+        (typeof current.token === "string" && current.token.trim() !== "")
+      if (!hasPassword && !hasToken) {
+        return NextResponse.json(
+          {
+            error:
+              "パスワードやトークンが設定されていないイベントでは、後からパスワードを設定できません（締め出し防止のため）。パスワード付きで使う場合は、作成時に設定してください。",
+          },
+          { status: 403 },
+        )
+      }
+    }
     updateData.password = trimmedPassword ? await hashPassword(trimmedPassword) : ""
   }
 
