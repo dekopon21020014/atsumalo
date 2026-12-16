@@ -78,6 +78,19 @@ describe('Event Services', () => {
       await expect(
         createEventService({ ...validEvent, dateTimeOptions: undefined }),
       ).rejects.toBeInstanceOf(ValidationError)
+      // isAvailable が1つもない / 全選択肢が isAvailable（参加可能数が回答者総数になる）
+      const type = (id: string, isAvailable: boolean) => ({
+        id, label: id, color: 'bg-green-200 text-green-800', isAvailable,
+      })
+      await expect(
+        createEventService({ ...validEvent, scheduleTypes: [type('maybe', false), type('unavailable', false)] }),
+      ).rejects.toBeInstanceOf(ValidationError)
+      await expect(
+        createEventService({
+          ...validEvent,
+          scheduleTypes: [type('available', true), type('maybe', true), type('unavailable', true)],
+        }),
+      ).rejects.toBeInstanceOf(ValidationError)
       expect(mockAdd).not.toHaveBeenCalled()
     })
   })

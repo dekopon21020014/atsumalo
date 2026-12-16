@@ -29,13 +29,30 @@ export const eventSchema = z.object({
     .describe("Required for onetime: candidate date-time labels"),
 
   scheduleTypes: z.array(scheduleTypeSchema).min(1).max(20, "スケジュールタイプは最大20件までです")
-    .describe("Answer choices, e.g. [{id:'available',label:'○',color:'bg-green-100 text-green-800',isAvailable:true}]"),
+    .describe("Answer choices. isAvailable must be true only for choices counted as available (e.g. ○); set it to false for △/✕-like choices, otherwise the available count equals the total number of respondents. E.g. [{id:'available',label:'○ (可能)',color:'bg-green-200 text-green-800',isAvailable:true},{id:'maybe',label:'△ (未定)',color:'bg-yellow-200 text-yellow-800',isAvailable:false},{id:'unavailable',label:'✕ (不可)',color:'bg-red-200 text-red-800',isAvailable:false}]"),
 
   gradeOptions: z.array(z.string().max(50)).max(20, "所属/役職オプションは最大20件までです").optional().nullable()
     .describe("Optional custom grade/role options"),
   gradeOrder: z.record(z.string().max(50), z.number()).optional().nullable()
     .describe("Optional sort priority per grade"),
 }).superRefine((data, ctx) => {
+  // isAvailable は「参加可能数」の集計基準。全選択肢が true だと
+  // 参加可能数が常に回答者総数になってしまうため、作成・更新時に弾く。
+  const availableCount = data.scheduleTypes.filter((t) => t.isAvailable).length;
+  if (availableCount === 0) {
+    ctx.addIssue({
+      code: "custom",
+      message: "「参加可能」として設定された予定タイプが必要です",
+      path: ["scheduleTypes"],
+    });
+  } else if (data.scheduleTypes.length > 1 && availableCount === data.scheduleTypes.length) {
+    ctx.addIssue({
+      code: "custom",
+      message: "全ての予定タイプを「参加可能」にすることはできません。△（未定）や✕（不可）など、参加可能として数えない選択肢は「参加可能」をオフにしてください",
+      path: ["scheduleTypes"],
+    });
+  }
+
   if (data.eventType === "recurring") {
     if (!data.xAxis || !Array.isArray(data.xAxis)) {
       ctx.addIssue({
