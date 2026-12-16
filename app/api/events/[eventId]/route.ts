@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/firebase"
 import { defaultGradeOptions, defaultGradeOrder } from "@/app/events/[eventId]/components/constants"
-import { ensurePasswordHash, hashPassword, verifyPassword } from "@/lib/password-utils"
+import { hashPassword } from "@/lib/password-utils"
+import { authorizeEventAccess } from "@/lib/auth/authorize-event"
+import { toPublicParticipant } from "@/lib/participants"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { eventSchema } from "@/lib/validations/event"
 
@@ -33,24 +35,14 @@ export async function GET(
   },
 ) {
   const { eventId } = await context.params
-  const eventSnap = await db.collection("events").doc(eventId).get()
-  if (!eventSnap.exists) {
-    return NextResponse.json({ error: "not found" }, { status: 404 })
+  // パスワード（総当たりロック付き）とトークンの両方を共通ヘルパーで検証する。
+  // 以前はパスワードしか見ておらず、トークン必須イベントでも全回答が読めた。
+  const authResult = await authorizeEventAccess(req, eventId)
+  if ("response" in authResult) {
+    return authResult.response
   }
-
+  const eventSnap = authResult.eventSnap
   const data = eventSnap.data() || {}
-
-  // パスワードはヘッダーのみで受け付ける（クエリパラメータはログに残るため使用しない）
-  const providedPassword = req.headers.get("x-event-password") || ""
-  const storedPassword = typeof data.password === "string" ? data.password : ""
-  if (storedPassword) {
-    const hashedPassword = await ensurePasswordHash(eventSnap.ref, storedPassword)
-    const passwordValid =
-      providedPassword && (await verifyPassword(hashedPassword, providedPassword))
-    if (!passwordValid) {
-      return NextResponse.json({ error: "password required" }, { status: 401 })
-    }
-  }
 
   const eventType =
     data.eventType === "recurring" || data.eventType === "onetime"
@@ -82,10 +74,10 @@ export async function GET(
     .orderBy("createdAt")
     .get()
 
-  const participants = participantsSnap.docs.map((d) => ({
-    id: d.id,
-    ...d.data(),
-  }))
+  // editToken は回答者本人の編集用シークレットなのでレスポンスに含めない
+  const participants = participantsSnap.docs.map((d) =>
+    toPublicParticipant(d.id, d.data()),
+  )
 
   return NextResponse.json({
     id: eventSnap.id,
@@ -114,42 +106,12 @@ export async function PUT(
   }
 
   const { eventId } = await params
-  const eventRef = db.collection("events").doc(eventId)
-  const eventSnap = await eventRef.get()
-  if (!eventSnap.exists) {
-    return NextResponse.json({ error: "not found" }, { status: 404 })
+  // GET と同じく共通ヘルパーで検証する（パスワード総当たりロックを迂回させない）
+  const authResult = await authorizeEventAccess(req, eventId)
+  if ("response" in authResult) {
+    return authResult.response
   }
-
-  const eventData = eventSnap.data() || {}
-
-  // パスワードはヘッダーのみで受け付ける（クエリパラメータはログに残るため使用しない）
-  const providedPassword = req.headers.get("x-event-password") || ""
-  const providedToken =
-    req.headers.get("x-event-token") ||
-    (req.headers.get("authorization")?.split(" ")[1] ?? "")
-
-  const storedPassword = typeof eventData.password === "string" ? eventData.password : ""
-  const passwordRequired = storedPassword.trim() !== ""
-  if (passwordRequired) {
-    const hashedPassword = await ensurePasswordHash(eventRef, storedPassword)
-    const passwordValid =
-      providedPassword && (await verifyPassword(hashedPassword, providedPassword))
-    if (!passwordValid) {
-      return NextResponse.json({ error: "unauthorized" }, { status: 401 })
-    }
-  }
-
-  const tokens: string[] = Array.isArray(eventData.tokens)
-    ? eventData.tokens.filter((token: unknown): token is string =>
-        typeof token === "string" && token.trim() !== "",
-      )
-    : typeof eventData.token === "string" && eventData.token.trim() !== ""
-      ? [eventData.token]
-      : []
-  const tokenRequired = tokens.length > 0
-  if (tokenRequired && !tokens.includes(providedToken)) {
-    return NextResponse.json({ error: "forbidden" }, { status: 403 })
-  }
+  const eventRef = authResult.eventSnap.ref
 
   const json = await req.json()
 

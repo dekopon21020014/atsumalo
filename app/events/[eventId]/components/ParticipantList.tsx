@@ -38,7 +38,8 @@ type Props = {
   setCurrentGrade: (s: string) => void
   setCurrentComment: (s: string) => void
   setCurrentSchedule: (s: Participant['schedule']) => void
-  setEditingIndex: (i: number | null) => void
+  editingId: string | null
+  setEditingId: (id: string | null) => void
   setActiveTab: (t: string) => void
   xAxis: string[]
   yAxis: string[]
@@ -56,7 +57,8 @@ export default function ParticipantList({
   setCurrentGrade,
   setCurrentComment,
   setCurrentSchedule,
-  setEditingIndex,
+  editingId,
+  setEditingId,
   setActiveTab,
   xAxis,
   yAxis,
@@ -132,7 +134,6 @@ export default function ParticipantList({
 
   const handleEdit = (idx: number) => {
     const part = displayed[idx]
-    const origIdx = participants.findIndex((p) => p.id === part.id)
     if (requireParticipantToken) {
       const token = ensureParticipantToken(part.id)
       if (!token) return
@@ -141,7 +142,7 @@ export default function ParticipantList({
     setCurrentGrade(part.grade)
     setCurrentComment(part.comment ?? '')
     setCurrentSchedule(part.schedule)
-    setEditingIndex(origIdx)
+    setEditingId(part.id)
     setActiveTab('input')
   }
 
@@ -171,6 +172,8 @@ export default function ParticipantList({
       )
       if (!res.ok) throw new Error(isEnglish ? 'Failed to delete' : '削除に失敗しました')
       setParticipants(participants.filter((p) => p.id !== part.id))
+      // 編集中の回答を削除したら編集モードも解除する
+      if (editingId === part.id) setEditingId(null)
       removeParticipantToken(eventIdStr, part.id)
       toast({
         title: isEnglish ? 'Deleted' : '削除完了',

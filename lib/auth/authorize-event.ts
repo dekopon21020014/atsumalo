@@ -170,10 +170,16 @@ export async function authorizeEventAccess(
     const passwordValid =
       providedPassword && (await verifyPassword(hashedPassword, providedPassword))
 
-    await recordPasswordAttempt(eventId, clientIp, Boolean(passwordValid))
+    // パスワード未提示（初回アクセス等）は試行として数えない。
+    // 数えると、ページを開くだけでロックに近づいてしまう。
+    if (providedPassword) {
+      await recordPasswordAttempt(eventId, clientIp, Boolean(passwordValid))
+    }
 
     if (!passwordValid) {
-      return { response: NextResponse.json({ error: 'unauthorized' }, { status: 401 }) }
+      return {
+        response: NextResponse.json({ error: 'password required' }, { status: 401 }),
+      }
     }
   }
 
@@ -181,7 +187,9 @@ export async function authorizeEventAccess(
     tokenRequired &&
     !tokens.some((token) => safeTokenCompare(token, providedToken))
   ) {
-    return { response: NextResponse.json({ error: 'unauthorized' }, { status: 401 }) }
+    return {
+      response: NextResponse.json({ error: 'token required' }, { status: 401 }),
+    }
   }
 
   // TODO: ユーザー認証導入時に Firebase Auth 等でユーザー権限チェックを追加する

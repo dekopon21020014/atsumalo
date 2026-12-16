@@ -41,8 +41,8 @@ type Props = {
   setCurrentSchedule: Dispatch<SetStateAction<Schedule>>
   participants: Participant[]
   setParticipants: Dispatch<SetStateAction<Participant[]>>
-  editingIndex: number | null
-  setEditingIndex: Dispatch<SetStateAction<number | null>>
+  editingId: string | null
+  setEditingId: Dispatch<SetStateAction<string | null>>
   setActiveTab: (tab: string) => void
   eventAccess?: EventAccess
 }
@@ -64,8 +64,8 @@ export default function ScheduleForm({
   setCurrentSchedule,
   participants,
   setParticipants,
-  editingIndex,
-  setEditingIndex,
+  editingId,
+  setEditingId,
   setActiveTab,
   eventAccess,
 }: Props) {
@@ -96,8 +96,9 @@ export default function ScheduleForm({
 
 
   useEffect(() => {
-    if (editingIndex !== null) {
-      const p = participants[editingIndex]
+    if (editingId !== null) {
+      const p = participants.find((pt) => pt.id === editingId)
+      if (!p) return
       setCurrentName(p.name)
       setCurrentGrade(p.grade || "")
       setCurrentSchedule({ ...p.schedule })
@@ -106,7 +107,7 @@ export default function ScheduleForm({
       setCurrentSchedule(createEmptySchedule(xAxis, yAxis, defaultTypeId))
       setCurrentComment("")
     }
-  }, [editingIndex, participants, xAxis, yAxis, defaultTypeId])
+  }, [editingId, participants, xAxis, yAxis, defaultTypeId])
 
   useEffect(() => {
     setBulkScheduleType(defaultTypeId)
@@ -180,8 +181,8 @@ export default function ScheduleForm({
     }
 
     try {
-      if (editingIndex !== null) {
-        const id = participants[editingIndex].id
+      if (editingId !== null) {
+        const id = editingId
         let token = ""
         if (requireParticipantToken) {
           token = getParticipantToken(eventIdStr, id)
@@ -208,16 +209,20 @@ export default function ScheduleForm({
         if (!res.ok) {
           throw new Error(result?.error || (isEnglish ? "Failed to update" : "更新に失敗しました"))
         }
-        const updated = [...participants]
-        updated[editingIndex] = {
-          id,
-          name: currentName,
-          grade: currentGrade,
-          schedule: scheduleData,
-          comment: commentValue,
-        }
-        setParticipants(updated)
-        setEditingIndex(null)
+        setParticipants(
+          participants.map((pt) =>
+            pt.id === id
+              ? {
+                  id,
+                  name: currentName,
+                  grade: currentGrade,
+                  schedule: scheduleData,
+                  comment: commentValue,
+                }
+              : pt,
+          ),
+        )
+        setEditingId(null)
       } else {
         const res = await fetch(`/api/events/${eventIdStr}/participants`, {
           method: "POST",
@@ -275,7 +280,7 @@ export default function ScheduleForm({
             <div>
               <CardTitle>{isEnglish ? "Schedule Entry" : "スケジュール入力"}</CardTitle>
               <CardDescription>
-                {editingIndex !== null
+                {editingId !== null
                   ? isEnglish
                     ? "Please edit your schedule"
                     : "スケジュールを編集してください"
@@ -487,7 +492,7 @@ export default function ScheduleForm({
       </CardContent>
       <CardFooter>
         <Button onClick={submit} className="w-full md:w-auto">
-          {editingIndex !== null
+          {editingId !== null
             ? isEnglish
               ? "Update"
               : "更新する"
