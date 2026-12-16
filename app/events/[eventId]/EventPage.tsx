@@ -42,8 +42,9 @@ export default function EventPage() {
   const [description, setDescription] = useState(data.description)
   const [editMode, setEditMode] = useState(false)
   const [activeTab, setActiveTab] = useState("basic")
-  const [accessStatus, setAccessStatus] = useState<'checking' | 'needsPassword' | 'granted' | 'error'>('checking')
+  const [accessStatus, setAccessStatus] = useState<'checking' | 'needsPassword' | 'needsToken' | 'granted' | 'error'>('checking')
   const [passwordInput, setPasswordInput] = useState("")
+  const [tokenInput, setTokenInput] = useState("")
   const [eventAccess, setEventAccess] = useState<EventAccess>({})
   const authHeaders = useMemo(() => buildEventAuthHeaders(eventAccess), [eventAccess])
 
@@ -61,22 +62,32 @@ export default function EventPage() {
   const typeLabelRefs = useRef<HTMLInputElement[]>([])
   const gradeOptionRefs = useRef<HTMLInputElement[]>([])
 
-  const loadEvent = async (pass?: string) => {
+  const loadEvent = async (access?: EventAccess) => {
     if (!eventId) return
     setAccessStatus('checking')
     try {
       const url = `/api/events/${eventId}`
-      const headers: Record<string, string> = {}
-      if (pass) headers['x-event-password'] = pass
+      const headers = buildEventAuthHeaders(access)
       const res = await fetch(url, { headers })
       const resData = await res.json().catch(() => ({}))
       if (res.status === 401 && resData.error === 'password required') {
         setAccessStatus('needsPassword')
-        setEventAccess({})
-        if (pass) {
+        if (access?.password) {
           toast({
             title: isEnglish ? "Password error" : "認証エラー",
             description: isEnglish ? "Invalid event password" : "合言葉が正しくありません",
+            variant: "destructive",
+          })
+        }
+        return
+      }
+      if (res.status === 401 && resData.error === 'token required') {
+        // 合言葉ではなくアクセストークンの入力を求める
+        setAccessStatus('needsToken')
+        if (access?.token) {
+          toast({
+            title: isEnglish ? "Token error" : "認証エラー",
+            description: isEnglish ? "Invalid access token" : "アクセストークンが正しくありません",
             variant: "destructive",
           })
         }
@@ -87,16 +98,12 @@ export default function EventPage() {
         toast({
           title: isEnglish ? "Load error" : "読み込みエラー",
           description:
-            resData.error === 'token required'
+            resData.error === 'not found'
               ? isEnglish
-                ? "This event requires an access token."
-                : "このイベントはアクセストークンが必要です。"
-              : resData.error === 'not found'
-                ? isEnglish
-                  ? "Event not found."
-                  : "イベントが見つかりません。"
-                : (resData.error ??
-                  (isEnglish ? "Failed to load the event." : "イベント情報の取得に失敗しました。")),
+                ? "Event not found."
+                : "イベントが見つかりません。"
+              : (resData.error ??
+                (isEnglish ? "Failed to load the event." : "イベント情報の取得に失敗しました。")),
           variant: "destructive",
         })
         setAccessStatus('error')
@@ -160,7 +167,16 @@ export default function EventPage() {
       )
       setAccessStatus('granted')
       setPasswordInput("")
-      setEventAccess(pass ? { password: pass } : {})
+      setTokenInput("")
+      setEventAccess(access ?? {})
+      // 統計ページが合言葉を引き継げるよう sessionStorage に保存する
+      if (access?.password) {
+        try {
+          sessionStorage.setItem(`event_${eventId}_password`, access.password)
+        } catch {
+          // sessionStorage が使えない環境では引き継ぎなしで続行する
+        }
+      }
     } catch (err) {
       console.error(err)
       toast({
@@ -178,11 +194,25 @@ export default function EventPage() {
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    await loadEvent(passwordInput)
+    await loadEvent({
+      password: passwordInput || undefined,
+      token: tokenInput || eventAccess.token || undefined,
+    })
+  }
+
+  const handleTokenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await loadEvent({
+      password: passwordInput || eventAccess.password || undefined,
+      token: tokenInput || undefined,
+    })
   }
 
   const retryLoad = () => {
-    loadEvent(passwordInput || eventAccess.password)
+    loadEvent({
+      password: passwordInput || eventAccess.password || undefined,
+      token: tokenInput || eventAccess.token || undefined,
+    })
   }
 
   const recurringParticipants = useMemo(() => {
@@ -603,6 +633,30 @@ export default function EventPage() {
               type="password"
               value={passwordInput}
               onChange={(e) => setPasswordInput(e.target.value)}
+            />
+          </div>
+          <Button type="submit">{isEnglish ? "Submit" : "送信"}</Button>
+        </form>
+      </div>
+    )
+  }
+
+  if (accessStatus === 'needsToken') {
+    return (
+      <div className="container mx-auto py-10 px-4">
+        <form onSubmit={handleTokenSubmit} className="max-w-sm mx-auto space-y-4">
+          <p className="text-sm text-muted-foreground">
+            {isEnglish
+              ? "This event requires an access token."
+              : "このイベントはアクセストークンが必要です。"}
+          </p>
+          <div className="space-y-2">
+            <Label htmlFor="access-token">{isEnglish ? "Access Token" : "アクセストークン"}</Label>
+            <Input
+              id="access-token"
+              type="password"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
             />
           </div>
           <Button type="submit">{isEnglish ? "Submit" : "送信"}</Button>
