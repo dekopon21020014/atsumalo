@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { authorizeEventAccess } from '@/lib/auth/authorize-event'
 import { submitAnswerService, ValidationError } from '@/lib/services/events'
+import { toPublicParticipant } from '@/lib/participants'
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ eventId: string }> }) {
   const { eventId } = await params
@@ -15,7 +16,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ even
     .orderBy('createdAt')
     .get()
 
-  const participants = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+  // editToken は回答者本人の編集用シークレットなのでレスポンスに含めない
+  const participants = snap.docs.map((d) => toPublicParticipant(d.id, d.data()))
   return NextResponse.json({ participants })
 }
 
