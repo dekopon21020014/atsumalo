@@ -250,6 +250,16 @@ export default function EventSettings({
       })
       return
     }
+    if (editScheduleTypes.length > 1 && editScheduleTypes.every((type) => type.isAvailable)) {
+      toast({
+        title: isEnglish ? "Error" : "エラー",
+        description: isEnglish
+          ? 'Not all schedule types can be marked as "Available". Turn it off for choices like △ (Maybe) and ✕ (Unavailable)'
+          : "全ての予定タイプを「参加可能」にすることはできません。△（未定）や✕（不可）などは「参加可能」をオフにしてください",
+        variant: "destructive",
+      })
+      return
+    }
 
     setIsSubmitting(true)
 

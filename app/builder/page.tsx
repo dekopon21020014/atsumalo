@@ -476,6 +476,14 @@ export default function HomePage() {
       })
       return
     }
+    if (scheduleTypes.length > 1 && scheduleTypes.every((type) => type.isAvailable)) {
+      toast({
+        title: "エラー",
+        description: "全ての予定タイプを「参加可能」にすることはできません。△（未定）や✕（不可）などは「参加可能」をオフにしてください",
+        variant: "destructive",
+      })
+      return
+    }
 
     function removeEmptyScheduleTypes(arr: ScheduleType[]): ScheduleType[] {
       return arr.filter((t) => t.id.trim() !== "")

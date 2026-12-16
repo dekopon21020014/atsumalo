@@ -491,6 +491,14 @@ export default function HomePage() {
       })
       return
     }
+    if (scheduleTypes.length > 1 && scheduleTypes.every((type) => type.isAvailable)) {
+      toast({
+        title: "Error",
+        description: "Not all schedule types can be marked as 'Available'. Turn it off for choices like △ (Maybe) and ✕ (Unavailable)",
+        variant: "destructive",
+      })
+      return
+    }
 
     function removeEmptyScheduleTypes(arr: ScheduleType[]): ScheduleType[] {
       return arr.filter((t) => t.id.trim() !== "")
