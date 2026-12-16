@@ -458,6 +458,7 @@ export default function ScheduleForm({
                     period={labelY}
                     value={currentSchedule[`${labelX}-${labelY}`]}
                     selected={!!selectedCells[`${labelX}-${labelY}`]}
+                    scheduleTypes={scheduleTypes}
                     onTap={() => {
                       if (bulkScheduleType) {
                         updateSchedule(labelX, labelY, bulkScheduleType)

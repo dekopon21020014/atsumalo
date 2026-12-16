@@ -1,15 +1,18 @@
 "use client"
-import { scheduleTypes } from "./constants"
+import type { ScheduleType } from "./constants"
 
 type Props = {
   day: string
   period: string
   value: string
   selected: boolean
+  scheduleTypes: ScheduleType[]
   onTap: () => void
 }
 
-export default function ScheduleCellMobile({ day, period, value, selected, onTap }: Props) {
+export default function ScheduleCellMobile({ day, period, value, selected, scheduleTypes, onTap }: Props) {
+  // イベントごとの選択肢（props）で引く。constants の固定リストで引くと、
+  // 固定リストにない id（例: シンプルプリセットの "maybe"）が未入力表示になる。
   const scheduleType = scheduleTypes.find((t) => t.id === value)
 
   return (
