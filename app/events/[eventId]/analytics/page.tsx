@@ -34,13 +34,32 @@ export default function AnalyticsPage() {
   const [scheduleTypes, setScheduleTypes] = useState<ScheduleType[]>([])
   const [responses, setResponses] = useState<AnalyticsResponse[]>([])
   const [gradeOptions, setGradeOptions] = useState<string[]>([])
-  
+  const [loadError, setLoadError] = useState<string | null>(null)
+
   useEffect(() => {
     if (!eventId) return
-    fetch(`/api/events/${eventId}`)
-      .then((res) => res.json())
+    // イベントページで入力した合言葉を引き継ぐ（合言葉必須イベントでも統計を開けるように）
+    const password = sessionStorage.getItem(`event_${eventId}_password`)
+    const headers: Record<string, string> = {}
+    if (password) headers["x-event-password"] = password
+    fetch(`/api/events/${eventId}`, { headers })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || data.error) {
+          throw new Error(
+            data.error === "password required"
+              ? "合言葉が必要です。イベントページで合言葉を入力してから開いてください。"
+              : data.error === "token required"
+                ? "このイベントはアクセストークンが必要です。"
+                : data.error === "not found"
+                  ? "イベントが見つかりません。"
+                  : data.error || "イベント情報の取得に失敗しました。",
+          )
+        }
+        return data
+      })
       .then((data) => {
-        setEventName(data.name || "")
+        setEventName(data.name || "（無題のイベント）")
         setScheduleTypes(Array.isArray(data.scheduleTypes) ? data.scheduleTypes : [])
         if (Array.isArray(data.gradeOptions)) {
           const order = data.gradeOrder || {}
@@ -63,6 +82,12 @@ export default function AnalyticsPage() {
                   : Object.values(p.schedule || {}).map((typeId) => ({ typeId: typeId as string })),
               }))
             : [],
+        )
+      })
+      .catch((err) => {
+        console.error(err)
+        setLoadError(
+          err instanceof Error ? err.message : "イベント情報の取得に失敗しました。",
         )
       })
   }, [eventId])
@@ -127,6 +152,19 @@ export default function AnalyticsPage() {
   )
 
   const barConfig = { count: { label: "人数", color: "hsl(var(--chart-1))" } }
+
+  if (loadError) {
+    return (
+      <div className="space-y-6 p-4">
+        <h1 className="text-2xl font-bold">統計</h1>
+        <Card>
+          <CardContent className="p-6">
+            <p className="text-sm text-destructive">{loadError}</p>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6 p-4">

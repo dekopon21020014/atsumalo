@@ -211,6 +211,8 @@ export default function HomePage() {
   const [usePassword, setUsePassword] = useState(false)
   const [eventPassword, setEventPassword] = useState("")
   const [eventType, setEventType] = useState<"recurring" | "onetime" | undefined>(undefined)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   // Axes for recurring events
   const [xAxis, setXAxis] = useState<string[]>([])
@@ -282,6 +284,8 @@ export default function HomePage() {
     const trimmedSuffix = timeSuffix.trim()
     const finalLabel = useTimeSuffix && trimmedSuffix ? `${labelWithDow} ${trimmedSuffix}` : labelWithDow
     setDateTimeOptions((prev) => {
+      // 同じ日付を再クリックしても同じ日時行を増やさない
+      if (prev.some((v) => v.trim() === finalLabel)) return prev
       const newOptions = [...prev, finalLabel]
       requestAnimationFrame(() => {
         const newIndex = newOptions.length - 1
@@ -457,6 +461,7 @@ export default function HomePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (submittingRef.current) return
     if (!eventName.trim()) {
       toast({ title: "Error", description: "Please enter an event name", variant: "destructive" })
       return
@@ -500,10 +505,56 @@ export default function HomePage() {
       return
     }
 
+    // 合言葉スイッチONなのに空欄だと、保護されていないイベントが作られてしまう
+    if (usePassword && eventPassword.trim() === "") {
+      toast({ title: "Error", description: "Please enter a password, or turn off the password switch", variant: "destructive" })
+      return
+    }
+
+    // 重複ラベルは回答キーの衝突（セル連動・集計潰れ）を起こすため作成前に弾く
+    const findDuplicates = (values: string[]): string[] => {
+      const seen = new Set<string>()
+      const dups = new Set<string>()
+      for (const v of values) {
+        const t = v.trim()
+        if (!t) continue
+        if (seen.has(t)) dups.add(t)
+        seen.add(t)
+      }
+      return [...dups]
+    }
+    const duplicateChecks: { field: string; values: string[] }[] =
+      eventType === "recurring"
+        ? [
+            { field: "X axis", values: xAxis },
+            { field: "Y axis", values: yAxis },
+          ]
+        : [{ field: "date-time options", values: dateTimeOptions }]
+    duplicateChecks.push({ field: "affiliation/role options", values: gradeOptions.map((g) => g.name) })
+    for (const { field, values } of duplicateChecks) {
+      const dups = findDuplicates(values)
+      if (dups.length > 0) {
+        toast({
+          title: "Error",
+          description: `Duplicate entries in ${field}: ${dups.join(", ")}`,
+          variant: "destructive",
+        })
+        return
+      }
+    }
+
+    // ラベル空欄の予定タイプは参加者画面で無地のボタンになるため弾く
+    if (scheduleTypes.some((t) => t.id.trim() !== "" && t.label.trim() === "")) {
+      toast({ title: "Error", description: "Some schedule types have an empty label. Please fill in or remove them", variant: "destructive" })
+      return
+    }
+
     function removeEmptyScheduleTypes(arr: ScheduleType[]): ScheduleType[] {
       return arr.filter((t) => t.id.trim() !== "")
     }
 
+    submittingRef.current = true
+    setIsSubmitting(true)
     try {
       const cleanedScheduleTypes = removeEmptyScheduleTypes(scheduleTypes)
       const cleanedXAxis = xAxis.map((v) => v.trim()).filter((v) => v !== "")
@@ -538,12 +589,20 @@ export default function HomePage() {
         body: JSON.stringify(eventData),
       })
 
-      if (!res.ok) throw new Error("Network response was not ok")
-      const { id } = await res.json()
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || "Failed to create the event")
+      const { id } = data
       router.push(`/en/events/${id}`)
     } catch (err) {
       console.error(err)
-      toast({ title: "Creation Error", description: "Failed to create the event", variant: "destructive" })
+      toast({
+        title: "Creation Error",
+        description: err instanceof Error && err.message ? err.message : "Failed to create the event",
+        variant: "destructive",
+      })
+    } finally {
+      submittingRef.current = false
+      setIsSubmitting(false)
     }
   }
 
@@ -1269,9 +1328,9 @@ export default function HomePage() {
                     </div>
                   )}
 
-                  <Button type="submit" size="lg" className="w-full" disabled={!eventName.trim() || !eventType}>
+                  <Button type="submit" size="lg" className="w-full" disabled={!eventName.trim() || !eventType || isSubmitting}>
                     <Save className="mr-2 h-4 w-4" />
-                    Create Event
+                    {isSubmitting ? "Creating..." : "Create Event"}
                   </Button>
                   {!eventType && (
                     <p className="text-center text-xs text-muted-foreground">
