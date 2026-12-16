@@ -66,7 +66,8 @@ export default function SchedulePage({
   const [currentSchedule, setCurrentSchedule] = useState<Schedule>(
     () => createEmptySchedule(xAxis, yAxis, defaultTypeId)
   )
-  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  // 編集対象は配列 index ではなく id で持つ（削除で index がずれて他人の回答を上書きしないため）
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [filterGrades, setFilterGrades] = useState<string[]>([])
   const [gradeOpts, setGradeOpts] = useState<string[]>(gradeOptions)
   const [gradeOrderMap, setGradeOrderMap] = useState<Record<string, number>>(gradeOrder)
@@ -132,8 +133,9 @@ export default function SchedulePage({
 
   // 編集モード切り替え時または軸変更時に currentSchedule をリセット
   useEffect(() => {
-    if (editingIndex !== null) {
-      const p = participants[editingIndex]
+    if (editingId !== null) {
+      const p = participants.find((pt) => pt.id === editingId)
+      if (!p) return
       setCurrentName(p.name)
       setCurrentGrade(p.grade || '')
       setCurrentSchedule({ ...p.schedule })
@@ -142,7 +144,7 @@ export default function SchedulePage({
       setCurrentSchedule(createEmptySchedule(xAxis, yAxis, defaultTypeId))
       setCurrentComment('')
     }
-  }, [editingIndex, participants, xAxis, yAxis, defaultTypeId])
+  }, [editingId, participants, xAxis, yAxis, defaultTypeId])
 
   const toggleGradeFilter = (g: string) => {
     setFilterGrades(prev => prev.includes(g) ? prev.filter(x=>x!==g) : [...prev, g])
@@ -278,8 +280,8 @@ export default function SchedulePage({
             setCurrentSchedule={setCurrentSchedule}
             participants={participants}
             setParticipants={setParticipants}
-            editingIndex={editingIndex}
-            setEditingIndex={setEditingIndex}
+            editingId={editingId}
+            setEditingId={setEditingId}
             setActiveTab={setActiveTab}
             eventAccess={eventAccess}
           />
@@ -293,7 +295,8 @@ export default function SchedulePage({
             setCurrentGrade={setCurrentGrade}
             setCurrentComment={setCurrentComment}
             setCurrentSchedule={setCurrentSchedule}
-            setEditingIndex={setEditingIndex}
+            editingId={editingId}
+            setEditingId={setEditingId}
             setActiveTab={setActiveTab}
             xAxis={xAxis}
             yAxis={yAxis}

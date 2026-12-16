@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useMemo, useState } from "react"
+import React, { useEffect, useMemo, useState } from "react"
 import { Check, Save, User, MessageSquare, X, GraduationCap } from "lucide-react"
 import { type ScheduleType, type Response } from "./constants"
 import { buildEventAuthHeaders, type EventAccess, storeParticipantToken } from "./utils"
@@ -31,6 +31,12 @@ type Props = {
   gradeOrder: { [key: string]: number }
   addGradeOption: (name: string, priority: number) => void
   eventAccess?: EventAccess
+  // モバイル固定フッター（親）からこのフォームの送信を呼ぶための状態通知
+  onFormStateChange?: (state: {
+    answeredCount: number
+    isSubmitting: boolean
+    submit: () => Promise<void>
+  }) => void
 }
 
 export default function OneTimeInputTab({
@@ -44,6 +50,7 @@ export default function OneTimeInputTab({
   gradeOrder,
   addGradeOption,
   eventAccess,
+  onFormStateChange,
 }: Props) {
   const pathname = usePathname()
   const isEnglish = pathname.startsWith("/en")
@@ -158,6 +165,18 @@ export default function OneTimeInputTab({
       setIsSubmitting(false)
     }
   }
+  // 親のモバイル固定フッターへ、現在の入力状態と送信関数を渡す。
+  // 以前はフッターが別 state（useParticipantForm）を見ていて常時失敗していた。
+  useEffect(() => {
+    onFormStateChange?.({
+      answeredCount: Object.keys(selections).length,
+      isSubmitting,
+      submit: handleSubmit,
+    })
+    // handleSubmit は最新の name/grade/selections/comment を閉じ込めるため依存に含める
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, grade, selections, comment, isSubmitting, onFormStateChange])
+
   const clearResponses = () => {
     setSelections(initialSelections)
     setComment("")

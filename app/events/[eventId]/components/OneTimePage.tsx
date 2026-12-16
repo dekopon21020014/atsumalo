@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { useParticipantForm } from "./useParticipantForm"
 import {
   Check,
@@ -87,7 +87,19 @@ export default function OneTimePage({
     gradeOrderState,
     eventAccess,
   )
-  const isMobile = useMediaQuery("(max-width: 768px)")      
+  const isMobile = useMediaQuery("(max-width: 768px)")
+  // 入力フォーム（OneTimeInput）の現在状態。モバイル固定フッターはこれを使う。
+  const [inputFormState, setInputFormState] = useState<{
+    answeredCount: number
+    isSubmitting: boolean
+    submit: () => Promise<void>
+  } | null>(null)
+  const handleInputFormStateChange = useCallback(
+    (state: { answeredCount: number; isSubmitting: boolean; submit: () => Promise<void> }) => {
+      setInputFormState(state)
+    },
+    [],
+  )
 
   // 最適な日時を取得
   const bestDateTime = form.getBestDateTime()
@@ -122,6 +134,7 @@ export default function OneTimePage({
             gradeOrder={gradeOrderState}
             addGradeOption={addGrade}
             eventAccess={eventAccess}
+            onFormStateChange={handleInputFormStateChange}
         />
 
         {/* 回答状況タブ */}
@@ -148,9 +161,13 @@ export default function OneTimePage({
       {isMobile && activeTab === "input" && (
         <div className="fixed bottom-0 left-0 right-0 bg-white border-t p-2 flex justify-between items-center z-10">
           <div className="text-sm">
-            {Object.keys(form.selections).length} / {dateTimeOptions.length} 回答済み
+            {inputFormState?.answeredCount ?? 0} / {dateTimeOptions.length} 回答済み
           </div>
-          <Button size="sm" onClick={form.handleSubmit} disabled={form.isSubmitting}>
+          <Button
+            size="sm"
+            onClick={() => inputFormState?.submit()}
+            disabled={!inputFormState || inputFormState.isSubmitting}
+          >
             <Save className="h-4 w-4 mr-1" />
             回答を保存
           </Button>
