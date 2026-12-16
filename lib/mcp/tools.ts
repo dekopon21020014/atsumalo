@@ -100,6 +100,12 @@ export function registerTools(server: McpServer, opts: RegisterToolsOptions = {}
       const headers = new Headers()
       if (eventPassword) headers.set("x-event-password", eventPassword)
       if (eventToken) headers.set("x-event-token", eventToken)
+      // パスワード試行ロックを IP×イベント単位にするため、元のリクエストの
+      // IP ヘッダーを引き継ぐ（引き継がないと全 MCP 利用者でロックが共有される）
+      for (const name of ["x-real-ip", "x-forwarded-for"]) {
+        const value = opts.rateLimitRequest?.headers.get(name)
+        if (value) headers.set(name, value)
+      }
 
       try {
         const auth = await authorizeEventAccess({ headers }, answer.eventId)

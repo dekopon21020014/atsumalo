@@ -1,10 +1,14 @@
 // app/api/events/[eventId]/participants/[participantId]/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { FieldValue } from '@/lib/firebase'
+import { db, FieldValue, FieldPath } from '@/lib/firebase'
 import type { DocumentData } from 'firebase-admin/firestore'
 import { checkRateLimit } from '@/lib/rate-limit'
 import { authorizeEventAccess } from '@/lib/auth/authorize-event'
-import { participantSchema } from '@/lib/validations/participant'
+import {
+  participantSchema,
+  resolveGradeUpdate,
+  validateScheduleAgainstEvent,
+} from '@/lib/validations/participant'
 
 function extractParticipantToken(req: NextRequest) {
   const url = new URL(req.url)
@@ -89,22 +93,46 @@ export async function PUT(
     }
   }
 
+  // 回答内容をイベント定義と照合する（新規回答と同じ基準）
+  const eventData = authResult.eventSnap.data() || {}
+  const scheduleError = validateScheduleAgainstEvent(eventData, schedule)
+  if (scheduleError) {
+    return NextResponse.json({ error: scheduleError }, { status: 400 })
+  }
+  const gradeUpdate = resolveGradeUpdate(eventData, grade, gradePriority)
+  const eventRef = authResult.eventSnap.ref
+
   try {
-    await participantRef.update({
+    // 回答更新とイベント側更新を同一バッチで行い、中途半端な反映を防ぐ。
+    // gradeOrder のキーは FieldPath で 1 セグメントとして扱い、
+    // "." を含む grade でもネストしたフィールドを書かない。
+    const batch = db.batch()
+    batch.update(participantRef, {
       name,
       grade,
       schedule,
       comment,
       updatedAt: FieldValue.serverTimestamp(),
     })
-
-    await authResult.eventSnap.ref.update({
-      gradeOptions: FieldValue.arrayUnion(grade),
-      // ドット記法で特定キーのみ更新し、他の grade の priority を保持する
-      ...(gradePriority != null
-        ? { [`gradeOrder.${grade}`]: gradePriority }
-        : {}),
-    })
+    if (gradeUpdate.addToOptions && gradeUpdate.priorityToSet != null) {
+      batch.update(
+        eventRef,
+        'gradeOptions',
+        FieldValue.arrayUnion(grade),
+        new FieldPath('gradeOrder', grade),
+        gradeUpdate.priorityToSet,
+        'updatedAt',
+        FieldValue.serverTimestamp(),
+      )
+    } else if (gradeUpdate.addToOptions) {
+      batch.update(eventRef, {
+        gradeOptions: FieldValue.arrayUnion(grade),
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    } else {
+      batch.update(eventRef, { updatedAt: FieldValue.serverTimestamp() })
+    }
+    await batch.commit()
     return NextResponse.json({ message: '更新しました' })
   } catch (err) {
     console.error('更新エラー:', err)

@@ -3,7 +3,11 @@ import { hashPassword } from "@/lib/password-utils"
 import type { AuthorizedEvent } from "@/lib/auth/authorize-event"
 import { defaultGradeOptions, defaultGradeOrder } from "@/lib/constants"
 import { eventSchema } from "@/lib/validations/event"
-import { participantSchema } from "@/lib/validations/participant"
+import {
+  participantSchema,
+  resolveGradeUpdate,
+  validateScheduleAgainstEvent,
+} from "@/lib/validations/participant"
 import { randomUUID } from "crypto"
 import type { ZodError } from "zod"
 
@@ -60,6 +64,7 @@ export async function createEventService(input: unknown): Promise<string> {
     gradeOptions: grades,
     gradeOrder: order,
     createdAt: new Date(),
+    updatedAt: new Date(),
     ...(passwordHash ? { password: passwordHash } : {}),
   }
 
@@ -97,6 +102,13 @@ export async function submitAnswerService(
     throw new ValidationError("eventId が一致しません")
   }
 
+  // 回答内容をイベント定義と照合する（形式違い・存在しないセル/選択肢・過不足を弾く）
+  const eventData = auth.eventSnap.data() || {}
+  const scheduleError = validateScheduleAgainstEvent(eventData, schedule)
+  if (scheduleError) {
+    throw new ValidationError(scheduleError)
+  }
+
   const comment = rawComment?.trim() ?? ""
 
   const participantData: Record<string, unknown> = {
@@ -112,20 +124,34 @@ export async function submitAnswerService(
     participantData.editToken = editToken
   }
 
-  const docRef = await eventRef.collection("participants").add(participantData)
+  const gradeUpdate = resolveGradeUpdate(eventData, grade, gradePriority)
 
-  if (gradePriority != null) {
+  // 回答保存とイベント側更新を同一バッチで行う。別々に書くと、イベント更新の
+  // 失敗時に回答だけ残って editToken がクライアントに渡らず、本人が編集できなくなる。
+  const participantRef = eventRef.collection("participants").doc()
+  const batch = db.batch()
+  batch.set(participantRef, participantData)
+  if (gradeUpdate.addToOptions && gradeUpdate.priorityToSet != null) {
     // grade を文字列連結でフィールドパスにすると "." を含む値でネストしたフィールドを
     // 書き換えられてしまうため、FieldPath で 1 セグメントとして扱う
-    await eventRef.update(
+    batch.update(
+      eventRef,
       "gradeOptions",
       FieldValue.arrayUnion(grade),
       new FieldPath("gradeOrder", grade),
-      gradePriority,
+      gradeUpdate.priorityToSet,
+      "updatedAt",
+      FieldValue.serverTimestamp(),
     )
+  } else if (gradeUpdate.addToOptions) {
+    batch.update(eventRef, {
+      gradeOptions: FieldValue.arrayUnion(grade),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
   } else {
-    await eventRef.update({ gradeOptions: FieldValue.arrayUnion(grade) })
+    batch.update(eventRef, { updatedAt: FieldValue.serverTimestamp() })
   }
+  await batch.commit()
 
-  return { id: docRef.id, editToken }
+  return { id: participantRef.id, editToken }
 }
