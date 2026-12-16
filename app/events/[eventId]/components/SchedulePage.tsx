@@ -1,7 +1,7 @@
 // app/events/[eventId]/components/SchedulePage.tsx
 'use client'
 
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Download, UserPlus, PenSquare, BarChart3, Users, Check } from 'lucide-react'
@@ -23,7 +23,13 @@ import ScheduleForm from './ScheduleForm'
 import ParticipantList from './ParticipantList'
 import ScheduleSummary from './ScheduleSummary'
 import BestTimeSlots from './BestTimeSlots'
-import { createEmptySchedule, buildEventAuthHeaders, type EventAccess } from './utils'
+import {
+  createEmptySchedule,
+  buildEventAuthHeaders,
+  normalizeSchedule,
+  storeParticipantToken,
+  type EventAccess,
+} from './utils'
 import type { Participant, Schedule } from './types'
 import { useParams, usePathname } from 'next/navigation'
 import { ScheduleType } from './constants'
@@ -131,54 +137,179 @@ export default function SchedulePage({
     setGradeOrderMap(gradeOrder)
   }, [gradeOptions, gradeOrder])
 
-  // 編集モード切り替え時または軸変更時に currentSchedule をリセット
+  // 編集開始時（editingId が変わったとき）だけフォームへ読み込む。
+  // participants の再取得で入力途中の内容を巻き戻さないよう、
+  // participants は依存配列に入れず ref 経由で最新値を読む。
+  const participantsRef = useRef(participants)
+  participantsRef.current = participants
+  const prevEditingIdRef = useRef<string | null>(null)
   useEffect(() => {
-    if (editingId !== null) {
-      const p = participants.find((pt) => pt.id === editingId)
-      if (!p) return
-      setCurrentName(p.name)
-      setCurrentGrade(p.grade || '')
-      setCurrentSchedule({ ...p.schedule })
-      setCurrentComment(p.comment ?? '')
-    } else {
-      setCurrentSchedule(createEmptySchedule(xAxis, yAxis, defaultTypeId))
-      setCurrentComment('')
-    }
-  }, [editingId, participants, xAxis, yAxis, defaultTypeId])
+    const prevEditingId = prevEditingIdRef.current
+    prevEditingIdRef.current = editingId
+    if (editingId === null || editingId === prevEditingId) return
+    const p = participantsRef.current.find((pt) => pt.id === editingId)
+    if (!p) return
+    setCurrentName(p.name)
+    setCurrentGrade(p.grade || '')
+    // 軸・選択肢が変更されていても古いキーが残らないよう現在の軸で再構成する
+    setCurrentSchedule(
+      normalizeSchedule(
+        p.schedule,
+        xAxis,
+        yAxis,
+        scheduleTypes.map((t) => t.id),
+        defaultTypeId,
+      ),
+    )
+    setCurrentComment(p.comment ?? '')
+    // xAxis/yAxis/scheduleTypes は編集開始時点のものを使う
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingId])
 
   const toggleGradeFilter = (g: string) => {
     setFilterGrades(prev => prev.includes(g) ? prev.filter(x=>x!==g) : [...prev, g])
   }
 
+  const [isImporting, setIsImporting] = useState(false)
+
+  // インポートした回答を1件ずつ API へ保存する。
+  // 以前はローカル表示だけ差し替えて「完了」と出していたため、リロードで消えていた。
   const handleImport = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
-    if (!file) return
+    // 同じファイルを選び直せるよう入力をリセットする
+    event.target.value = ''
+    if (!file || isImporting) return
 
     const reader = new FileReader()
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
+      let data: unknown
       try {
-        const data = JSON.parse(e.target?.result as string)
-        if (Array.isArray(data)) {
-          setParticipants(
-            data.map((item: any) => ({
-              ...item,
-              comment: typeof item?.comment === 'string' ? item.comment.trim() : '',
-            }))
-          )
-          toast({
-            title: isEnglish ? 'Import complete' : 'インポート完了',
-            description: isEnglish
-              ? `${data.length} schedules loaded.`
-              : `${data.length}人分のスケジュールを読み込みました。`,
-          })
-        }
+        data = JSON.parse(e.target?.result as string)
       } catch {
         toast({
           title: isEnglish ? 'Error' : 'エラー',
           description: isEnglish ? 'Invalid file format' : 'ファイル形式が不正です',
           variant: 'destructive',
         })
+        return
       }
+      if (!Array.isArray(data) || data.length === 0) {
+        toast({
+          title: isEnglish ? 'Error' : 'エラー',
+          description: isEnglish
+            ? 'Invalid file format: expected a non-empty array of responses.'
+            : 'ファイル形式が不正です（回答の配列が必要です）。',
+          variant: 'destructive',
+        })
+        return
+      }
+
+      const validTypeIds = scheduleTypes.map((t) => t.id)
+      const toScheduleRecord = (raw: unknown): Record<string, string> | null => {
+        if (Array.isArray(raw)) {
+          const record: Record<string, string> = {}
+          for (const entry of raw) {
+            if (
+              entry &&
+              typeof entry === 'object' &&
+              typeof (entry as any).dateTime === 'string' &&
+              typeof (entry as any).typeId === 'string'
+            ) {
+              record[(entry as any).dateTime] = (entry as any).typeId
+            }
+          }
+          return record
+        }
+        if (raw && typeof raw === 'object') {
+          const record: Record<string, string> = {}
+          for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+            if (typeof value === 'string') record[key] = value
+          }
+          return record
+        }
+        return null
+      }
+
+      setIsImporting(true)
+      let succeeded = 0
+      let failed = 0
+      const saved: Participant[] = []
+      try {
+        for (const item of data) {
+          const name =
+            item && typeof item === 'object' && typeof (item as any).name === 'string'
+              ? (item as any).name.trim()
+              : ''
+          const grade =
+            item && typeof item === 'object' && typeof (item as any).grade === 'string'
+              ? (item as any).grade.trim()
+              : ''
+          const rawSchedule =
+            item && typeof item === 'object' ? toScheduleRecord((item as any).schedule) : null
+          const comment =
+            item && typeof item === 'object' && typeof (item as any).comment === 'string'
+              ? (item as any).comment.trim()
+              : ''
+          if (!name || !grade || !rawSchedule) {
+            failed++
+            continue
+          }
+          const schedule = normalizeSchedule(
+            rawSchedule,
+            xAxis,
+            yAxis,
+            validTypeIds,
+            defaultTypeId,
+          )
+          try {
+            const res = await fetch(`/api/events/${eventId}/participants`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: JSON.stringify({
+                eventId: String(eventId ?? ''),
+                name,
+                grade,
+                gradePriority: gradeOrderMap[grade],
+                schedule,
+                comment,
+              }),
+            })
+            const result = await res.json().catch(() => ({}))
+            if (!res.ok || !result?.id) {
+              failed++
+              continue
+            }
+            if (result.editToken) {
+              storeParticipantToken(String(eventId ?? ''), result.id, result.editToken)
+            }
+            saved.push({ id: result.id, name, grade, schedule, comment })
+            succeeded++
+          } catch {
+            failed++
+          }
+        }
+      } finally {
+        setIsImporting(false)
+      }
+
+      if (saved.length > 0) {
+        setParticipants((prev) => [...prev, ...saved])
+      }
+      setIsDialogOpen(false)
+      toast({
+        title:
+          failed === 0
+            ? isEnglish
+              ? 'Import complete'
+              : 'インポート完了'
+            : isEnglish
+              ? 'Import finished with errors'
+              : 'インポート結果',
+        description: isEnglish
+          ? `${succeeded} saved, ${failed} failed.`
+          : `${succeeded}件を保存しました（失敗 ${failed}件）。`,
+        variant: failed > 0 && succeeded === 0 ? 'destructive' : undefined,
+      })
     }
     reader.readAsText(file)
   }
@@ -194,6 +325,19 @@ export default function SchedulePage({
     link.click()
     link.remove()
   }
+
+  // 所属/役職の一覧は、選択肢と回答者の所属の和集合にする。
+  // 選択肢から削除・改名された所属の回答者が集計から漏れないようにするため。
+  const allGrades = useMemo(() => {
+    const grades = [...gradeOpts]
+    for (const p of participants) {
+      const g = p.grade || ''
+      if (!grades.includes(g)) grades.push(g)
+    }
+    return grades.sort(
+      (a, b) => (gradeOrderMap[a] ?? 999) - (gradeOrderMap[b] ?? 999),
+    )
+  }, [gradeOpts, participants, gradeOrderMap])
 
   // 所属/役職フィルタリング
   const filteredParticipants =
@@ -234,7 +378,7 @@ export default function SchedulePage({
                 <DialogDescription>{t.importDesc}</DialogDescription>
               </DialogHeader>
               <div className="py-4">
-                <Input type="file" accept=".json" onChange={handleImport} />
+                <Input type="file" accept=".json" onChange={handleImport} disabled={isImporting} />
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
@@ -318,7 +462,7 @@ export default function SchedulePage({
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setFilterGrades(gradeOpts)}
+              onClick={() => setFilterGrades(allGrades)}
               className="text-xs"
             >
               {isEnglish ? 'Select All' : '全選択'}
@@ -329,15 +473,15 @@ export default function SchedulePage({
               onClick={() => setFilterGrades([])}
               className="text-xs"
             >
-              {isEnglish ? 'Clear All' : '全解除'}
+              {isEnglish ? 'Clear Filter' : '絞り込み解除'}
             </Button>
           </div>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {gradeOpts.map((g) => {
+          {allGrades.map((g) => {
             const isSelected = filterGrades.includes(g)
-            const count = participants.filter((p) => p.grade === g).length
+            const count = participants.filter((p) => (p.grade || '') === g).length
 
             return (
               <button
@@ -353,7 +497,7 @@ export default function SchedulePage({
             }
           `}
               >
-                <span>{g}</span>
+                <span>{g || (isEnglish ? 'Not set' : '未設定')}</span>
                 <div className="flex items-center gap-1">
                   <span
                     className={`text-xs px-1.5 py-0.5 rounded ${
@@ -401,13 +545,13 @@ export default function SchedulePage({
                 : '所属/役職別集計（全体表示）'}
             </h3>
             <div className="space-y-8">
-              {gradeOptions.map((g) => {
-                const group = participants.filter((p) => p.grade === g)
+              {allGrades.map((g) => {
+                const group = participants.filter((p) => (p.grade || '') === g)
                 if (group.length === 0) return null
                 return (
-                  <div key={g}>
+                  <div key={g || '__unset__'}>
                     <h4 className="text-lg font-medium mb-2">
-                      {g} (
+                      {g || (isEnglish ? 'Not set' : '未設定')} (
                       {isEnglish
                         ? `${group.length} participant${group.length === 1 ? '' : 's'}`
                         : `${group.length}名`}

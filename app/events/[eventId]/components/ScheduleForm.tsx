@@ -14,6 +14,7 @@ import { type ScheduleType } from "@/app/events/[eventId]/components/constants"
 import type { Schedule, Participant } from "./types"
 import {
   createEmptySchedule,
+  normalizeSchedule,
   buildEventAuthHeaders,
   type EventAccess,
   getParticipantToken,
@@ -89,25 +90,16 @@ export default function ScheduleForm({
   })
 
   const tableRef = useRef<HTMLDivElement>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const submittingRef = useRef(false)
 
   useEffect(() => {
     setSelectionMode(isMobile ? "tap" : "drag")
   }, [isMobile])
 
 
-  useEffect(() => {
-    if (editingId !== null) {
-      const p = participants.find((pt) => pt.id === editingId)
-      if (!p) return
-      setCurrentName(p.name)
-      setCurrentGrade(p.grade || "")
-      setCurrentSchedule({ ...p.schedule })
-      setCurrentComment(p.comment ?? "")
-    } else {
-      setCurrentSchedule(createEmptySchedule(xAxis, yAxis, defaultTypeId))
-      setCurrentComment("")
-    }
-  }, [editingId, participants, xAxis, yAxis, defaultTypeId])
+  // 編集対象の読み込みは SchedulePage 側で編集開始時だけ行う。
+  // ここで participants 変化に追随すると、再取得で入力途中が巻き戻る。
 
   useEffect(() => {
     setBulkScheduleType(defaultTypeId)
@@ -133,6 +125,7 @@ export default function ScheduleForm({
   }
 
   const submit = async () => {
+    if (submittingRef.current) return
     if (!currentName.trim()) {
       const message = isEnglish ? "Please enter your name" : "名前を入力してください"
       toast({
@@ -154,8 +147,16 @@ export default function ScheduleForm({
       return
     }
 
-    const total = Object.keys(currentSchedule).length
-    const filled = Object.values(currentSchedule).filter(Boolean).length
+    // 現在の軸セルで再構成してから数える（古いキーや欠けたセルに引きずられない）
+    const scheduleData = normalizeSchedule(
+      currentSchedule,
+      xAxis,
+      yAxis,
+      scheduleTypes.map((t) => t.id),
+      defaultTypeId,
+    )
+    const total = xAxis.length * yAxis.length
+    const filled = Object.values(scheduleData).filter(Boolean).length
     if (filled !== total) {
       const message = isEnglish
         ? "Please fill in all cells"
@@ -168,7 +169,6 @@ export default function ScheduleForm({
       return
     }
 
-    const scheduleData = { ...currentSchedule }
     const trimmedComment = currentComment.trim()
     const commentValue = trimmedComment === "" ? "" : trimmedComment
     const payload = {
@@ -180,24 +180,24 @@ export default function ScheduleForm({
       comment: commentValue,
     }
 
+    submittingRef.current = true
+    setIsSubmitting(true)
     try {
       if (editingId !== null) {
         const id = editingId
-        let token = ""
-        if (requireParticipantToken) {
-          token = getParticipantToken(eventIdStr, id)
-          if (!token) {
-            toast({
-              title: isEnglish ? "Forbidden" : "編集権限がありません",
-              description: isEnglish
-                ? "Use the device that created this response to edit it."
-                : "この回答を編集するには作成した端末で操作してください。",
-              variant: "destructive",
-            })
-            return
-          }
+        // 保存済み participant token があれば、イベントトークンの有無にかかわらず送る
+        const token = getParticipantToken(eventIdStr, id)
+        if (requireParticipantToken && !token) {
+          toast({
+            title: isEnglish ? "Forbidden" : "編集権限がありません",
+            description: isEnglish
+              ? "Use the device that created this response to edit it."
+              : "この回答を編集するには作成した端末で操作してください。",
+            variant: "destructive",
+          })
+          return
         }
-        const headers = requireParticipantToken
+        const headers = token
           ? withAuthHeaders({ "x-participant-token": token })
           : withAuthHeaders()
         const res = await fetch(`/api/events/${eventIdStr}/participants/${id}`, {
@@ -265,6 +265,9 @@ export default function ScheduleForm({
         description: isEnglish ? "Failed to save" : "保存に失敗しました",
         variant: "destructive",
       })
+    } finally {
+      submittingRef.current = false
+      setIsSubmitting(false)
     }
   }
 
@@ -491,14 +494,18 @@ export default function ScheduleForm({
         )}
       </CardContent>
       <CardFooter>
-        <Button onClick={submit} className="w-full md:w-auto">
-          {editingId !== null
+        <Button onClick={submit} disabled={isSubmitting} className="w-full md:w-auto">
+          {isSubmitting
             ? isEnglish
-              ? "Update"
-              : "更新する"
-            : isEnglish
-            ? "Submit"
-            : "登録する"}
+              ? "Saving..."
+              : "送信中..."
+            : editingId !== null
+              ? isEnglish
+                ? "Update"
+                : "更新する"
+              : isEnglish
+                ? "Submit"
+                : "登録する"}
         </Button>
       </CardFooter>
     </Card>

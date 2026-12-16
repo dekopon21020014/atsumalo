@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react"
 import { Check, Save, User, MessageSquare, X, GraduationCap } from "lucide-react"
 import { type ScheduleType, type Response } from "./constants"
-import { buildEventAuthHeaders, type EventAccess, storeParticipantToken } from "./utils"
+import { buildEventAuthHeaders, pruneSelections, type EventAccess, storeParticipantToken } from "./utils"
 import { toast } from "@/components/ui/use-toast"
 import { usePathname } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -93,8 +93,14 @@ export default function OneTimeInputTab({
       return
     }
 
+    // 現在の日時オプション・選択肢に無い選択は送信から落とす
+    const prunedSelections = pruneSelections(
+      selections,
+      dateTimeOptions,
+      scheduleTypes.map((t) => t.id),
+    )
     // 少なくとも1つの選択があるか確認
-    if (Object.keys(selections).length === 0) {      
+    if (Object.keys(prunedSelections).length === 0) {      
       toast({
         title: isEnglish ? "Error" : "エラー",
         description: isEnglish ? "Please select at least one schedule" : "少なくとも1つの日時に回答してください",
@@ -113,7 +119,7 @@ export default function OneTimeInputTab({
         name,
         grade,
         gradePriority: gradeOrder[grade],
-        schedule: Object.entries(selections).map(([dateTime, typeId]) => ({
+        schedule: Object.entries(prunedSelections).map(([dateTime, typeId]) => ({
           dateTime,
           typeId,
         })),

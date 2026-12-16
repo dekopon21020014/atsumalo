@@ -80,3 +80,48 @@ export function createEmptySchedule(
   })
   return schedule
 }
+
+/**
+ * 保存済み schedule を現在の軸セルで再構成する。
+ * 軸・選択肢が変更された後の編集で、古いキーが残ったり
+ * 新しいセルが欠けたりしないようにする。
+ * 現在の軸に無いキーは落とし、無いセル・無効な選択肢はデフォルト選択肢で埋める。
+ */
+export function normalizeSchedule(
+  schedule: Schedule | null | undefined,
+  xAxis: string[],
+  yAxis: string[],
+  validTypeIds: string[],
+  defaultTypeId = '',
+): Schedule {
+  const valid = new Set(validTypeIds)
+  const result: Schedule = {}
+  xAxis.forEach((labelX) => {
+    yAxis.forEach((labelY) => {
+      const key = `${labelX}-${labelY}`
+      const value = schedule?.[key]
+      result[key] = value && valid.has(value) ? value : defaultTypeId
+    })
+  })
+  return result
+}
+
+/**
+ * 単発イベントの選択（日時 -> 選択肢id）から、
+ * 現在の日時オプション・選択肢に無いものを落とす。
+ */
+export function pruneSelections(
+  selections: Record<string, string>,
+  dateTimeOptions: string[],
+  validTypeIds: string[],
+): Record<string, string> {
+  const validDates = new Set(dateTimeOptions)
+  const validTypes = new Set(validTypeIds)
+  const result: Record<string, string> = {}
+  for (const [dateTime, typeId] of Object.entries(selections)) {
+    if (validDates.has(dateTime) && validTypes.has(typeId)) {
+      result[dateTime] = typeId
+    }
+  }
+  return result
+}
