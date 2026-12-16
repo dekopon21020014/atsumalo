@@ -63,7 +63,9 @@ export default function BestTimeSlots({
       }
     }
 
+    // 参加可能0人のスロットは「おすすめ」として出さない
     return all
+      .filter((slot) => slot.count > 0)
       .sort((a, b) => b.count - a.count)
       .slice(0, 3)
   }
@@ -81,7 +83,13 @@ export default function BestTimeSlots({
       <CardContent>
         {bestSlots.length === 0 ? (
           <div className="text-sm text-muted-foreground text-center">
-            {isEnglish ? 'No participants' : '参加者がいません'}
+            {participants.length === 0
+              ? isEnglish
+                ? 'No participants'
+                : '参加者がいません'
+              : isEnglish
+                ? 'No one is available, so there is no recommended slot.'
+                : '参加可能な人がいないため、おすすめの時間帯はありません。'}
           </div>
         ) : (
           <div className="space-y-4">

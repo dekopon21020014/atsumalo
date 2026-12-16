@@ -46,10 +46,12 @@ export default function OneTimeSummaryTab({
   const getResponseCountByType = (dateTime: string, typeId: string) =>
     getRespondentsByType(dateTime, typeId).length
 
+  const gradeOf = (response: Response) => response.grade || "未設定"
+
   // 指定所属/役職・指定日時の「参加可能」人数
   const getAvailableCountByGradeAndDateTime = (grade: string, dateTime: string) =>
     responses.filter((response) => {
-      if (response.grade !== grade) return false
+      if (gradeOf(response) !== grade) return false
       const sel = response.schedule.find((s) => s.dateTime === dateTime)
       if (!sel) return false
       const type = scheduleTypes.find((t) => t.id === sel.typeId)
@@ -61,7 +63,7 @@ export default function OneTimeSummaryTab({
     const dist: Record<string, number> = {}
     scheduleTypes.forEach((t) => (dist[t.id] = 0))
     responses
-      .filter((r) => r.grade === grade)
+      .filter((r) => gradeOf(r) === grade)
       .forEach((r) =>
         r.schedule.forEach((s) => {
           if (dist[s.typeId] !== undefined) dist[s.typeId]++
@@ -82,6 +84,7 @@ export default function OneTimeSummaryTab({
         maxCount = c
       }
     })
+    if (maxCount === 0) return null
     return { dateTime: best, count: maxCount }
   }
 
@@ -117,6 +120,13 @@ export default function OneTimeSummaryTab({
           </div>
 
           {/* 最適な日時 */}
+          {!bestDateTime && (
+            <Card>
+              <CardContent className="py-4 text-sm text-muted-foreground">
+                参加可能な日時がありません（全ての日時で参加可能0人です）。
+              </CardContent>
+            </Card>
+          )}
           {bestDateTime && (
             <Card className="bg-green-50 border-green-200">
               <CardHeader className="pb-2">
